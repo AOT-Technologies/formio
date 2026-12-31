@@ -1,6 +1,9 @@
 'use strict';
 /*eslint max-statements: 0*/
 
+const util = require('../util/util');
+const logger = require('../util/logger')('formio:middleware:accessHandler');
+
 /**
  * The Access handler returns access information for forms and roles.
  *
@@ -13,13 +16,73 @@ module.exports = function (router) {
   const promisify = require('util').promisify;
   const _ = require('lodash');
 
+  /**
+   * Formsflow multi-tenancy (FWF-6955): /access is not behind the permission handler, so decide here
+   * which tenant the caller may see. Admins (admin role, x-admin-key, API key) see every tenant,
+   * a tenant token sees its own tenant, anyone else gets nothing.
+   *
+   * @returns {Promise<{allowed: boolean, tenantKey: (string|null)}>}
+   *   tenantKey is null when the caller may see every tenant.
+   */
+  const getTenantScope = async (req) => {
+    const hasAdminKey =
+      Boolean(process.env.ADMIN_KEY) && process.env.ADMIN_KEY === req.headers['x-admin-key'];
+    if (req.isAdmin || hasAdminKey) {
+      return { allowed: true, tenantKey: null };
+    }
+
+    const userRoles = _.map(_.get(req, 'user.roles', []), util.idToString);
+    if (userRoles.length) {
+      const adminRoles = await router.formio.resources.role.model
+        .find({ admin: true, deleted: { $eq: null } })
+        .select({ _id: 1 })
+        .lean()
+        .exec();
+      if (adminRoles.some((role) => userRoles.includes(util.idToString(role._id)))) {
+        return { allowed: true, tenantKey: null };
+      }
+    }
+
+    const tenantKey = _.get(req, 'token.tenantKey');
+    return { allowed: Boolean(tenantKey), tenantKey: tenantKey || null };
+  };
+
   return async function accessHandler(req, res, _next) {
+    let tenantKey = null;
+    if (process.env.MULTI_TENANCY_ENABLED === 'true') {
+      try {
+        const scope = await getTenantScope(req);
+        if (!scope.allowed) {
+          return res.sendStatus(401);
+        }
+        tenantKey = scope.tenantKey;
+      } catch (err) {
+        logger.exception('Failed to resolve the tenant scope for access information', err);
+        return res.status(400).send('Could not load the Roles.');
+      }
+    }
+
     // Load all the roles.
     const roles = {};
 
     try {
+      let roleQuery = hook.alter('roleQuery', { deleted: { $eq: null } }, req);
+      if (tenantKey) {
+        // The tenant's roles plus the anonymous role, which all tenants share.
+        roleQuery = {
+          $and: [
+            roleQuery,
+            {
+              $or: [
+                { tenantKey },
+                { default: true },
+              ],
+            },
+          ],
+        };
+      }
       const roleResult = await router.formio.resources.role.model
-        .find(hook.alter('roleQuery', { deleted: { $eq: null } }, req))
+        .find(roleQuery)
         .select({ title: 1, admin: 1, default: 1 })
         .lean()
         .exec();
@@ -41,8 +104,12 @@ module.exports = function (router) {
     const forms = {};
 
     try {
+      const formQuery = await hook.alter('formQuery', { deleted: { $eq: null } }, req);
+      if (tenantKey) {
+        formQuery.tenantKey = tenantKey;
+      }
       const formResult = await router.formio.resources.form.model
-        .find(await hook.alter('formQuery', { deleted: { $eq: null } }, req))
+        .find(formQuery)
         .select({ title: 1, name: 1, path: 1, access: 1, submissionAccess: 1 })
         .lean()
         .exec();

@@ -36,8 +36,28 @@ module.exports = function (router) {
     }
     static async settingsForm(req, res, next) {
       try {
+        let roleQuery = hook.alter('roleQuery', { deleted: { $eq: null } }, req);
+        const tenantKey = req.token?.tenantKey;
+        if (process.env.MULTI_TENANCY_ENABLED === 'true' && (tenantKey || !req.isAdmin)) {
+          // Formsflow multi-tenancy (FWF-6955): a tenant caller sees its tenant roles and the shared
+          // anonymous role, any other non-admin caller only the anonymous role.
+          const visibleRoles = tenantKey
+            ? {
+                $or: [
+                  { tenantKey },
+                  { default: true },
+                ],
+              }
+            : { default: true };
+          roleQuery = {
+            $and: [
+              roleQuery,
+              visibleRoles,
+            ],
+          };
+        }
         const roles = await router.formio.resources.role.model
-          .find(hook.alter('roleQuery', { deleted: { $eq: null } }, req))
+          .find(roleQuery)
           .sort({ title: 1 })
           .lean()
           .exec();

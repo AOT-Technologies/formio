@@ -76,5 +76,6 @@ describe('Initialization', function () {
     require('./unit')(app, template, hook);
     require('./validator')(app, template, hook);
     require('./logging')(app, template, hook);
+    require('./multitenancy')(app, template, hook);
   });
 });

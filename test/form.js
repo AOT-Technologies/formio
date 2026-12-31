@@ -957,17 +957,19 @@ module.exports = function (app, template, hook) {
           .end(done);
       });
 
-      it('An Anonymous user should be able to Read the Index of Forms for a User-Created Project', function (done) {
+      // Formsflow differs from upstream Form.io here: the form index is never public (FWF-6955).
+      it('An Anonymous user should not be able to Read the Index of Forms for a User-Created Project', function (done) {
         request(app)
           .get(hook.alter('url', '/form', template))
-          .expect(template.project ? 401 : 206)
+          .expect(401)
           .end(done);
       });
 
-      it('An Anonymous user should be able to Read the Index of Forms for a User-Created Project with the Form filter', function (done) {
+      // Formsflow differs from upstream Form.io here: the form index is never public (FWF-6955).
+      it('An Anonymous user should not be able to Read the Index of Forms for a User-Created Project with the Form filter', function (done) {
         request(app)
           .get(hook.alter('url', '/form?type=form', template))
-          .expect(template.project ? 401 : 206)
+          .expect(401)
           .end(done);
       });
 

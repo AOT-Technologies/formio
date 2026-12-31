@@ -47,6 +47,7 @@ module.exports = function (router) {
     filterBundleSubmissionData: require('./filterBundleSubmissionData')(router),
     checkCurrentFormIsBundle: require('./checkCurrentFormIsBundle')(router),
     handleFormsList: require('./handleFormsList')(router),
+    enforceFormTenant: require('./enforceFormTenant')(router),
     lastModifiedIndexHandler: require('./lastModifiedIndexHandler')(router),
   };
 };

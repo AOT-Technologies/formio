@@ -2,6 +2,9 @@
 
 require('dotenv').config();
 
+// Query parameters that filter on tenantKey: tenantKey, tenantKey__regex, tenantKey__ne, tenantKey.x...
+const TENANT_KEY_QUERY = /^tenantKey($|__|\.)/;
+
 /**
  * Middleware function to handle /form route.
  *
@@ -11,8 +14,16 @@ require('dotenv').config();
  */
 module.exports = function (router) {
   return async function (req, res, next) {
-    if (req.path === "/form" && req.method === "GET") {
+    // Run for the form index only. Express also routes /form/ and /FORM to the index, so check the
+    // route instead of the path: item routes (/form/:formId) always have a formId parameter.
+    if (req.method === "GET" && !req.params?.formId) {
       try {
+        // Formsflow: the form index is never public (FWF-6955). Upstream Form.io lists the forms
+        // anonymous users can read. req.isAdmin is set for admin roles, x-admin-key and API keys.
+        if (!req.token && !req.isAdmin) {
+          return res.sendStatus(401);
+        }
+
         // Handle formIds filter — set directly on modelQuery/countQuery to bypass resourcejs
         if (req.query.formIds) {
           const ids = req.query.formIds.split(",");
@@ -23,8 +34,7 @@ module.exports = function (router) {
         }
 
         // Apply role-based access filter for authenticated non-admin users.
-        // Admin users see all forms (no filter). Anonymous users see forms they have
-        // explicit or no access restriction on (no filter here — permissionHandler handles it).
+        // Admin users see all forms (no filter).
         if (req.user?.roles && !req.isAdmin) {
           // Include the anonymous (default) role so authenticated users also see
           // forms accessible to unauthenticated users.
@@ -55,12 +65,18 @@ module.exports = function (router) {
 
         // Multi-tenancy filter: restrict to the user's tenant.
         if (process.env.MULTI_TENANCY_ENABLED == "true" && !req.isAdmin) {
-          if (req.token && !req.token.tenantKey) {
+          if (!req.token.tenantKey) {
             return res.sendStatus(401);
           }
-          if (req.token?.tenantKey) {
-            req.query.tenantKey = req.token.tenantKey;
-          }
+
+          // Filter on the model query, not on req.query: resourcejs lets a later query parameter
+          // such as tenantKey__regex replace a req.query filter, but never a model query field.
+          Object.keys(req.query)
+            .filter((key) => TENANT_KEY_QUERY.test(key))
+            .forEach((key) => delete req.query[key]);
+          const tenantFilter = { tenantKey: req.token.tenantKey };
+          req.modelQuery = (req.modelQuery || router.formio.resources.form.model).find(tenantFilter);
+          req.countQuery = (req.countQuery || router.formio.resources.form.model).find(tenantFilter);
         }
       }
       catch (err) {

@@ -60,6 +60,7 @@ module.exports = function (router) {
           next();
         },
         router.formio.middleware.handleFormsList,
+        router.formio.middleware.enforceFormTenant,
         (req, res, next) => {
           if (req.query.full) {
             req.full = true;

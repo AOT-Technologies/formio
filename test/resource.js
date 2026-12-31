@@ -347,11 +347,12 @@ module.exports = function (app, template, hook) {
           .end(done);
       });
 
-      it('An Anonymous user should be able to Read the Index of Resource for a User-Created Project', function (done) {
+      // Formsflow differs from upstream Form.io here: the form index is never public (FWF-6955).
+      it('An Anonymous user should not be able to Read the Index of Resource for a User-Created Project', function (done) {
         request(app)
           .get(hook.alter('url', '/form?type=resource', template))
-          .expect('Content-Type', template.project ? /text\/plain/ : /json/)
-          .expect(template.project ? 401 : 200)
+          .expect('Content-Type', /text\/plain/)
+          .expect(401)
           .end(done);
       });
 

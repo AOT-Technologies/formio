@@ -9,6 +9,13 @@
 - `Untested Features`: Newly introduced features or components that are yet to be thoroughly tested.
 - `Upcoming Features`: Planned features or enhancements that will be available in future releases.
 - `Known Issues`: Existing issues or problems that are acknowledged and will be addressed in subsequent updates.
+# Version 9.0.0
+### Fixed
+- Security: anonymous callers could list every form of every tenant, with the full form definitions, through `GET /form` (a regression after 8.2.4). Listing forms now needs a token or an admin key (`x-admin-key`, API key) and returns `401` otherwise, whatever the spelling of the path (`/form`, `/form/`, `/FORM`) [FWF-6955].
+- Security: with multi-tenancy enabled, a tenant user's form list is filtered on the tenant of their token, and query parameters such as `tenantKey__regex` can no longer widen it [FWF-6955].
+- Security: with multi-tenancy enabled, `GET /access` returns `401` to anonymous callers and to non-admin tokens without a tenant. A tenant user only sees the roles of their tenant, the shared anonymous role and the forms of their tenant [FWF-6955].
+- Security: `GET /form/:formId/actions` and `GET /form/:formId/actions/:name` now need the form's update permission, like `/form/:formId/action`. Before, anyone who could read a form, including anonymous users on the `user` resource, could list every role of every tenant through the Role Assignment action settings. The rule applies whatever the letter case of the path. With multi-tenancy enabled these settings list only the roles of the caller's tenant and the shared anonymous role, and only the anonymous role to other non-admin callers [FWF-6955].
+- Security: with multi-tenancy enabled, a non-admin caller can no longer update or delete a form of another tenant (`403`), and the `tenantKey` of a form they create or update is always the tenant of their token. Admin and service callers (admin role, `x-admin-key`, API key) are not affected [FWF-6955].
 # Version 8.4.0
 ### Added
 - Added structured logging based on the forms-flow logging standard (`docs/logging-standard.md`). Every record carries standard fields such as `timestamp`, `level`, `service`, `environment`, `tenant_id`, `event` and `message`, plus the request ID, HTTP method, path and client IP during requests [FWF-6544].

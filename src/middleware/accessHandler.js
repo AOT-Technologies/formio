@@ -2,6 +2,7 @@
 /*eslint max-statements: 0*/
 
 const util = require('../util/util');
+const logger = require('../util/logger')('formio:middleware:accessHandler');
 
 /**
  * The Access handler returns access information for forms and roles.
@@ -55,7 +56,8 @@ module.exports = function (router) {
           return res.sendStatus(401);
         }
         tenantKey = scope.tenantKey;
-      } catch (ignoreErr) {
+      } catch (err) {
+        logger.exception('Failed to resolve the tenant scope for access information', err);
         return res.status(400).send('Could not load the Roles.');
       }
     }

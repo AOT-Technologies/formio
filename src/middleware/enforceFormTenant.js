@@ -12,7 +12,7 @@
  *
  * @returns {Function}
  */
-module.exports = function (router) {
+module.exports = function createEnforceFormTenant(router) {
   return async function enforceFormTenant(req, res, next) {
     if (process.env.MULTI_TENANCY_ENABLED !== 'true' || req.isAdmin) {
       return next();

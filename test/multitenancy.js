@@ -1,15 +1,33 @@
 /* eslint-env mocha */
 'use strict';
 
-const http = require('http');
+const http = require('node:http');
+const { once } = require('node:events');
 const request = require('./formio-supertest');
-const assert = require('assert');
+const assert = require('node:assert');
+
+// supertest drops a #fragment from the URL, so send the request line as it is.
+const rawGet = async (app, path, headers) => {
+  const server = http.createServer(app).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const req = http.get({ host: '127.0.0.1', port: server.address().port, path, headers });
+    const [
+      res,
+    ] = await once(req, 'response');
+    res.resume();
+    await once(res, 'end');
+    return res.statusCode;
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+};
 
 /**
  * Formsflow multi-tenancy (FWF-6955): all tenants share one forms server, so form and role listings
  * must stay inside the caller's tenant and a tenant must not write another tenant's forms.
  */
-module.exports = function (app, template, hook) {
+module.exports = function multitenancyTests(app, template, hook) {
   describe('Multi-tenancy (FWF-6955)', function () {
     const created = { roles: [], forms: [] };
     const roles = {};
@@ -85,21 +103,6 @@ module.exports = function (app, template, hook) {
         )
         .find((component) => component.key === 'role')
         .data.json.map((role) => role._id.toString());
-
-    // supertest drops a #fragment from the URL, so send the request line as it is.
-    const rawGet = (path, headers) =>
-      new Promise((resolve, reject) => {
-        const server = http.createServer(app).listen(0, '127.0.0.1', () => {
-          const req = http.get(
-            { host: '127.0.0.1', port: server.address().port, path, headers },
-            (res) => {
-              res.resume();
-              res.on('end', () => server.close(() => resolve(res.statusCode)));
-            },
-          );
-          req.on('error', (err) => server.close(() => reject(err)));
-        });
-      });
 
     before(async function () {
       previousMultiTenancy = process.env.MULTI_TENANCY_ENABLED;
@@ -310,8 +313,13 @@ module.exports = function (app, template, hook) {
       });
 
       after(function () {
-        const restore = (name, value) =>
-          value === undefined ? delete process.env[name] : (process.env[name] = value);
+        const restore = (name, value) => {
+          if (value === undefined) {
+            delete process.env[name];
+          } else {
+            process.env[name] = value;
+          }
+        };
         restore('ADMIN_KEY', previousAdminKey);
         restore('API_KEYS', previousApiKeys);
       });
@@ -348,9 +356,11 @@ module.exports = function (app, template, hook) {
 
           it(`The ${header} header sees the roles of every tenant in /access`, async function () {
             const res = await request(app).get(url('/access')).set(header, value).expect(200);
-            const roleIds = Object.values(res.body.roles).map((role) => role._id.toString());
-            assert(roleIds.includes(roles.a._id));
-            assert(roleIds.includes(roles.b._id));
+            const roleIds = new Set(
+              Object.values(res.body.roles).map((role) => role._id.toString()),
+            );
+            assert(roleIds.has(roles.a._id));
+            assert(roleIds.has(roles.b._id));
           });
         },
       );
@@ -367,20 +377,17 @@ module.exports = function (app, template, hook) {
 
       it('A tenant user only sees the roles and forms of their own tenant', async function () {
         const res = await request(app).get(url('/access')).set('x-jwt-token', tokens.a).expect(200);
-        const roleIds = Object.values(res.body.roles).map((role) => role._id.toString());
-        assert(roleIds.includes(roles.a._id), 'Tenant A role is missing');
+        const roleIds = new Set(Object.values(res.body.roles).map((role) => role._id.toString()));
+        assert(roleIds.has(roles.a._id), 'Tenant A role is missing');
+        assert(roleIds.has(template.roles.anonymous._id.toString()), 'Anonymous role is missing');
+        assert(!roleIds.has(roles.b._id), 'Tenant B role is listed');
         assert(
-          roleIds.includes(template.roles.anonymous._id.toString()),
-          'Anonymous role is missing',
-        );
-        assert(!roleIds.includes(roles.b._id), 'Tenant B role is listed');
-        assert(
-          !roleIds.includes(template.roles.administrator._id.toString()),
+          !roleIds.has(template.roles.administrator._id.toString()),
           'Administrator role is listed',
         );
-        const formIds = Object.values(res.body.forms).map((form) => form._id.toString());
-        assert(formIds.includes(forms.a._id), 'Tenant A form is missing');
-        assert(!formIds.includes(forms.b._id), 'Tenant B form is listed');
+        const formIds = new Set(Object.values(res.body.forms).map((form) => form._id.toString()));
+        assert(formIds.has(forms.a._id), 'Tenant A form is missing');
+        assert(!formIds.has(forms.b._id), 'Tenant B form is listed');
       });
 
       it('An admin still sees the roles of every tenant', async function () {
@@ -388,9 +395,9 @@ module.exports = function (app, template, hook) {
           .get(url('/access'))
           .set('x-jwt-token', adminToken())
           .expect(200);
-        const roleIds = Object.values(res.body.roles).map((role) => role._id.toString());
-        assert(roleIds.includes(roles.a._id));
-        assert(roleIds.includes(roles.b._id));
+        const roleIds = new Set(Object.values(res.body.roles).map((role) => role._id.toString()));
+        assert(roleIds.has(roles.a._id));
+        assert(roleIds.has(roles.b._id));
       });
     });
 
@@ -433,7 +440,7 @@ module.exports = function (app, template, hook) {
       });
 
       it('A user who can only read a form gets 401 for /actions#fragment', async function () {
-        const status = await rawGet(url(`/form/${forms.aPublic._id}/actions#fragment`), {
+        const status = await rawGet(app, url(`/form/${forms.aPublic._id}/actions#fragment`), {
           'x-jwt-token': tokens.a,
         });
         assert.equal(status, 401);
